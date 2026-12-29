@@ -29,4 +29,41 @@ pub fn init_stderr() {
         .with_writer(std::io::stderr)
         .with_env_filter(env_filter())
         .init();
+    install_log_bridge();
+}
+
+/// Forward the `log` crate (wgpu, GPUI's platform layer) into `tracing`.
+///
+/// GPUI and wgpu log through `log`, while OpenLogi configures only `tracing`;
+/// without this bridge driver errors and adapter details never reach stderr.
+fn install_log_bridge() {
+    struct Bridge;
+    impl log::Log for Bridge {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            match record.level() {
+                log::Level::Error => {
+                    tracing::error!("{}: {}", record.target(), record.args());
+                }
+                log::Level::Warn => {
+                    tracing::warn!("{}: {}", record.target(), record.args());
+                }
+                log::Level::Info => {
+                    tracing::info!("{}: {}", record.target(), record.args());
+                }
+                log::Level::Debug => {
+                    tracing::debug!("{}: {}", record.target(), record.args());
+                }
+                log::Level::Trace => {
+                    tracing::trace!("{}: {}", record.target(), record.args());
+                }
+            }
+        }
+        fn flush(&self) {}
+    }
+    if log::set_boxed_logger(Box::new(Bridge)).is_ok() {
+        log::set_max_level(log::LevelFilter::Trace);
+    }
 }
