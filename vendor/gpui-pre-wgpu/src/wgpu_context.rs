@@ -446,39 +446,10 @@ impl WgpuContext {
                 .using_alignment(adapter.limits())
         };
         #[cfg(not(target_family = "wasm"))]
-        let required_limits = {
-            let mut limits = wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter.limits())
-                .using_alignment(adapter.limits());
-            let adapter_limits = adapter.limits();
-            // GPUI never uses compute, but `downlevel_defaults()` inherits the
-            // default `65535` compute limits. Older GL 3.3 / GLES 3.0 drivers
-            // (Mesa 19.2 llvmpipe on UOS 20) report 0 there and also expose no
-            // storage textures; clamp what the adapter does not offer instead
-            // of failing device creation.
-            limits.max_storage_textures_per_shader_stage = limits
-                .max_storage_textures_per_shader_stage
-                .min(adapter_limits.max_storage_textures_per_shader_stage);
-            limits.max_compute_workgroup_storage_size = limits
-                .max_compute_workgroup_storage_size
-                .min(adapter_limits.max_compute_workgroup_storage_size);
-            limits.max_compute_invocations_per_workgroup = limits
-                .max_compute_invocations_per_workgroup
-                .min(adapter_limits.max_compute_invocations_per_workgroup);
-            limits.max_compute_workgroup_size_x = limits
-                .max_compute_workgroup_size_x
-                .min(adapter_limits.max_compute_workgroup_size_x);
-            limits.max_compute_workgroup_size_y = limits
-                .max_compute_workgroup_size_y
-                .min(adapter_limits.max_compute_workgroup_size_y);
-            limits.max_compute_workgroup_size_z = limits
-                .max_compute_workgroup_size_z
-                .min(adapter_limits.max_compute_workgroup_size_z);
-            limits.max_compute_workgroups_per_dimension = limits
-                .max_compute_workgroups_per_dimension
-                .min(adapter_limits.max_compute_workgroups_per_dimension);
-            limits
-        };
+        let required_limits = wgpu::Limits::downlevel_defaults()
+            .using_resolution(adapter.limits())
+            .using_alignment(adapter.limits())
+            .or_worse_values_from(&adapter.limits());
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -718,7 +689,9 @@ impl WgpuContext {
         let required_usages = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
         let bgra_features = adapter.get_texture_format_features(wgpu::TextureFormat::Bgra8Unorm);
         let rgba_features = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm);
-        #[cfg(target_family = "wasm")]
+        // UOS 20 (Mali libmali): GLES rejects BGRA uploads to RGBA8
+        // (GL_INVALID_OPERATION), leaving color atlas textures empty; upload
+        // RGBA8 (swizzled) on the GL backend.
         if adapter.get_info().backend == wgpu::Backend::Gl
             && rgba_features.allowed_usages.contains(required_usages)
         {
@@ -757,14 +730,15 @@ impl WgpuContext {
     }
 
     pub fn uses_webgl_instance_data(&self) -> bool {
-        // Naga's GLSL backend only supports storage buffers from desktop GLSL
-        // 430; Mesa 19.2 llvmpipe on UOS 20 exposes GL 3.3, so the storage
-        // shader variant fails to translate and no pipeline can be built. Use
-        // the texture-based instance transport for every GL backend.
-        matches!(
-            self.backend,
-            WgpuBackend::Gl | WgpuBackend::Native(wgpu::Backend::Gl)
-        )
+        // UOS 20 Mali libmali lacks VERTEX_STORAGE; Naga cannot translate the
+        // storage-buffer shader on this GLES backend, so use the texture-based
+        // instance transport there too.
+        (matches!(self.backend, WgpuBackend::Gl) && cfg!(target_family = "wasm"))
+            || !self
+                .adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
     }
 
     pub fn supports_dual_source_blending(&self) -> bool {

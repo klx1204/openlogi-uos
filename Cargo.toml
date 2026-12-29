@@ -174,8 +174,9 @@ codegen-units = 1
 strip = "symbols"
 
 [patch.crates-io]
-# UOS 20 ships Mesa 19.2 llvmpipe (GL 3.3, no compute) and a Mali EGL 1.4
-# driver. Clamp GPUI's required device limits to what the adapter offers so
-# the GL backend can create a device on that stack.
+# UOS 20 ships Mali's proprietary libmali (EGL 1.4, GLES 3.2). These crates
+# carry the wayland scale/Xft.dpi override and the wgpu-hal/wgpu patches that
+# let GPUI render on Mali through native Wayland.
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+wgpu-hal = { path = "vendor/wgpu-hal" }

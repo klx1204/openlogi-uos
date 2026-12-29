@@ -1,8 +1,15 @@
 #!/bin/sh
-# Same runtime setup as openlogi-desktop: Mesa's glvnd/llvmpipe EGL for wgpu
-# and X11 so GPUI inherits the 1.75x Xft.dpi scale factor.
-UOS_LIBS=/usr/lib/openlogi/uos-libs
-LD_LIBRARY_PATH="$UOS_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH
-unset WAYLAND_DISPLAY WAYLAND_SOCKET
+# Same Xft.dpi -> GPUI Wayland scale forwarding as openlogi-desktop so the
+# Actions Ring matches the desktop's 1.75x scale.
+scale=""
+if command -v xrdb >/dev/null 2>&1; then
+    dpi=$(xrdb -query 2>/dev/null | awk '/^Xft\.dpi:/{print $2; exit}')
+    if [ -n "$dpi" ]; then
+        scale=$(awk -v dpi="$dpi" 'BEGIN { s = dpi / 96.0; if (s >= 1.0 && s <= 4.0) printf "%.4f", s }')
+    fi
+fi
+if [ -n "$scale" ]; then
+    GPUI_WAYLAND_SCALE_FACTOR="$scale"
+    export GPUI_WAYLAND_SCALE_FACTOR
+fi
 exec /usr/lib/openlogi/openlogi-overlay "$@"

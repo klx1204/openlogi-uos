@@ -260,6 +260,9 @@ pub struct Globals {
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     pub executor: ForegroundExecutor,
     pub frame_ping: Ping,
+    /// Fractional compositor scale override (UOS 20 reports KWin scale 1 and
+    /// exposes the real 1.75x desktop scale only through Xft.dpi).
+    pub scale_override: Option<f32>,
 }
 
 impl Globals {
@@ -271,6 +274,10 @@ impl Globals {
         frame_ping: Ping,
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
+        let scale_override = std::env::var("GPUI_WAYLAND_SCALE_FACTOR")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|scale| scale.is_finite() && *scale >= 1.0 && *scale <= 4.0);
         Ok(Globals {
             activation: globals.bind(&qh, 1..=1, ()).ok(),
             compositor: globals
@@ -311,6 +318,7 @@ impl Globals {
             executor,
             qh,
             frame_ping,
+            scale_override,
         })
     }
 }
@@ -1238,15 +1246,18 @@ impl WaylandConnection {
     }
 
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        self.0
-            .borrow()
+        let state = self.0.borrow();
+        let scale_override = state.globals.scale_override;
+        state
             .outputs
             .iter()
             .map(|(id, output)| {
                 Rc::new(WaylandDisplay {
                     id: id.clone(),
                     name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
+                    bounds: output
+                        .bounds
+                        .to_pixels(scale_override.unwrap_or(output.scale as f32)),
                     refresh_interval: output.refresh_interval,
                 }) as Rc<dyn PlatformDisplay>
             })
@@ -1254,7 +1265,28 @@ impl WaylandConnection {
     }
 
     pub(crate) fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        None
+        let state = self.0.borrow();
+        let scale_override = state.globals.scale_override;
+        // Wayland has no primary output; prefer a built-in panel so the
+        // initial window fit uses the laptop display instead of an external
+        // monitor, falling back to the first output.
+        let (id, output) = state
+            .outputs
+            .iter()
+            .find(|(_, output)| {
+                output.name.as_deref().is_some_and(|name| {
+                    name.starts_with("eDP") || name.starts_with("LVDS") || name.starts_with("DSI")
+                })
+            })
+            .or_else(|| state.outputs.iter().next())?;
+        Some(Rc::new(WaylandDisplay {
+            id: id.clone(),
+            name: output.name.clone(),
+            bounds: output
+                .bounds
+                .to_pixels(scale_override.unwrap_or(output.scale as f32)),
+            refresh_interval: output.refresh_interval,
+        }) as Rc<dyn PlatformDisplay>)
     }
 
     #[cfg(feature = "screen-capture")]
@@ -2394,12 +2426,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 surface_y,
                 ..
             } => {
-                let position = point(px(surface_x as f32), px(surface_y as f32));
                 state.serial_tracker.update(SerialKind::MouseEnter, serial);
-                state.mouse_location = Some(position);
                 state.button_pressed = None;
 
                 if let Some(window) = get_window(&mut state, &surface.id()) {
+                    let scale = window.input_scale_factor();
+                    let position = point(px(surface_x as f32 / scale), px(surface_y as f32 / scale));
+                    state.mouse_location = Some(position);
                     state.mouse_focused_window = Some(window.clone());
 
                     if state.enter_token.is_some() {
@@ -2456,10 +2489,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 if state.mouse_focused_window.is_none() {
                     return;
                 }
-                state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
-                state.restore_cursor_after_hide();
-
                 if let Some(window) = state.mouse_focused_window.clone() {
+                    let scale = window.input_scale_factor();
+                    state.mouse_location = Some(point(
+                        px(surface_x as f32 / scale),
+                        px(surface_y as f32 / scale),
+                    ));
+                    state.restore_cursor_after_hide();
                     if window.is_blocked() {
                         let default_style = CursorStyle::Arrow;
                         if state.cursor_style != Some(default_style) {
@@ -2600,9 +2636,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 value,
                 ..
             } => {
-                if state.axis_source == AxisSource::Wheel {
-                    return;
-                }
+                // KWin 5.27 sends wheel scrolling as axis_source(Wheel) + axis(15.0)
+                // without axis_discrete/axis_value120; use the axis value here too.
                 let axis = if state.modifiers.shift {
                     wl_pointer::Axis::HorizontalScroll
                 } else {

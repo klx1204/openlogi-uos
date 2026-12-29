@@ -16,9 +16,13 @@ use crate::ui::theme;
 use crate::windows::{WindowFit, WindowRegistry, main_titlebar_options};
 
 /// The client size a fresh main window opens at when the work area holds it.
+///
+/// Sized for the UOS 20 1.75x desktop: two gallery columns of four device
+/// cards (2x2) fit at ~840x650 logical pixels (~1470x1138 physical), instead
+/// of the upstream 1280x820 that nearly filled a 1440px-tall panel.
 pub(super) const PREFERRED_SIZE: Size<Pixels> = Size {
-    width: px(1280.),
-    height: px(820.),
+    width: px(840.),
+    height: px(650.),
 };
 
 /// How far the user may shrink the main window. The height keeps the buttons
@@ -26,9 +30,15 @@ pub(super) const PREFERRED_SIZE: Size<Pixels> = Size {
 /// reserve) so its side labels never overlap; below this the model can't
 /// shrink further without crowding. [`WindowFit`] lowers it only on a work
 /// area too small to hold it.
+///
+/// UOS 20 runs a 1.75x desktop scale; the upstream 680 logical floor becomes
+/// ~1190 physical px on a 1440px-tall panel, leaving almost no room to shrink.
+/// 560 keeps the keyboard/Camera/Device tabs comfortable and lets the window
+/// shrink to ~980 physical px there; the Buttons tab still uses its own model
+/// floor and clips below it.
 pub(super) const MIN_SIZE: Size<Pixels> = Size {
     width: px(720.),
-    height: px(680.),
+    height: px(560.),
 };
 
 fn window_options(cx: &mut App) -> WindowOptions {

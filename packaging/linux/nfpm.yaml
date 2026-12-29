@@ -42,10 +42,8 @@ contents:
       mode: 0755
 
   # ── UOS 20 GUI runtime ──────────────────────────────────────────────────────
-  # UOS 20's desktop symbols libEGL/libGLESv2/libgbm/libwayland-egl to the
-  # proprietary Mali driver, which wgpu's EGL backend cannot use, and exposes
-  # the 1.75x desktop scale only through Xft.dpi. The wrappers load Mesa's
-  # glvnd/llvmpipe loaders from a private directory and select the X11 backend.
+  # UOS 20 reports KWin scale 1 and exposes the 1.75x desktop scale only through
+  # Xft.dpi. The wrappers forward it to GPUI's native Wayland backend.
   - src: packaging/linux/uos-wrappers/openlogi-desktop
     dst: /usr/bin/openlogi-desktop
     file_info:
@@ -55,31 +53,6 @@ contents:
     dst: /usr/bin/openlogi-overlay
     file_info:
       mode: 0755
-
-  - src: packaging/linux/uos-libs/libEGL.so.1
-    dst: /usr/lib/openlogi/uos-libs/libEGL.so.1
-    file_info:
-      mode: 0644
-
-  - src: packaging/linux/uos-libs/libEGL.so
-    dst: /usr/lib/openlogi/uos-libs/libEGL.so
-    file_info:
-      mode: 0644
-
-  - src: packaging/linux/uos-libs/libGLESv2.so.2
-    dst: /usr/lib/openlogi/uos-libs/libGLESv2.so.2
-    file_info:
-      mode: 0644
-
-  - src: packaging/linux/uos-libs/libgbm.so.1
-    dst: /usr/lib/openlogi/uos-libs/libgbm.so.1
-    file_info:
-      mode: 0644
-
-  - src: packaging/linux/uos-libs/libwayland-egl.so.1
-    dst: /usr/lib/openlogi/uos-libs/libwayland-egl.so.1
-    file_info:
-      mode: 0644
 
   # ── udev rules ──────────────────────────────────────────────────────────────
   - src: packaging/linux/udev/70-openlogi.rules
@@ -156,9 +129,6 @@ overrides:
       - libxkbcommon0
       - libxkbcommon-x11-0
       - libxcb1
-      - libegl-mesa0
-      - libgl1-mesa-dri
-      - libglapi-mesa
   archlinux:
     depends:
       - dbus

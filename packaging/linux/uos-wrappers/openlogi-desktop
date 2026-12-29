@@ -1,11 +1,17 @@
 #!/bin/sh
-# UOS 20 ships Mali's proprietary EGL 1.4 driver (no Vulkan) and exposes the
-# desktop's 1.75x scale only through Xft.dpi (the compositor reports 1x and has
-# no fractional-scale protocol). Load Mesa's glvnd/llvmpipe EGL instead of the
-# Mali symlinks so wgpu finds a usable adapter, and run on X11 so GPUI reads
-# Xft.dpi as its 1.75 scale factor.
-UOS_LIBS=/usr/lib/openlogi/uos-libs
-LD_LIBRARY_PATH="$UOS_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH
-unset WAYLAND_DISPLAY WAYLAND_SOCKET
+# UOS 20 runs KWin at scale 1 and exposes the desktop's 1.75x scale only through
+# Xft.dpi (no fractional output scale). Forward it to GPUI's Wayland backend as
+# an explicit scale override so the native Mali Wayland window matches the
+# rest of the desktop.
+scale=""
+if command -v xrdb >/dev/null 2>&1; then
+    dpi=$(xrdb -query 2>/dev/null | awk '/^Xft\.dpi:/{print $2; exit}')
+    if [ -n "$dpi" ]; then
+        scale=$(awk -v dpi="$dpi" 'BEGIN { s = dpi / 96.0; if (s >= 1.0 && s <= 4.0) printf "%.4f", s }')
+    fi
+fi
+if [ -n "$scale" ]; then
+    GPUI_WAYLAND_SCALE_FACTOR="$scale"
+    export GPUI_WAYLAND_SCALE_FACTOR
+fi
 exec /usr/lib/openlogi/openlogi-desktop "$@"
