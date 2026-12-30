@@ -1210,10 +1210,27 @@ impl WaylandConnection {
             .context("failed to receive initial Wayland state")
             .log_err();
 
+        let dispatch_common = client.0.borrow().common.clone();
+        let dispatch_failed = Rc::new(std::cell::Cell::new(false));
         client.register_source(
             handle.insert_source(WaylandSource::new(conn, event_queue), {
                 let mut client = pointer;
-                move |_, queue, _| queue.dispatch_pending(&mut client)
+                let dispatch_common = dispatch_common;
+                let dispatch_failed = Rc::clone(&dispatch_failed);
+                move |_, queue, _| {
+                    if dispatch_failed.get() {
+                        return;
+                    }
+                    if let Err(error) = queue.dispatch_pending(&mut client) {
+                        dispatch_failed.set(true);
+                        log::error!(
+                            "Wayland connection failed: {error}; stopping the event loop"
+                        );
+                        if let Ok(common) = dispatch_common.try_borrow() {
+                            common.signal.stop();
+                        }
+                    }
+                }
             }),
             "failed to register Wayland connection source",
         )?;

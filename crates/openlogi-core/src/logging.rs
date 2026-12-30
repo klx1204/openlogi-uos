@@ -36,34 +36,100 @@ pub fn init_stderr() {
 ///
 /// GPUI and wgpu log through `log`, while OpenLogi configures only `tracing`;
 /// without this bridge driver errors and adapter details never reach stderr.
+///
+/// Repeated identical messages are rate-limited per window. A broken Wayland
+/// connection (for example KWin rejecting Mali's `mali_buffer_sharing`
+/// extension on UOS 20) makes `wayland-backend` log the same protocol error
+/// on every event-loop dispatch; without this guard that turns a 5 µs loop
+/// into a journal flood that can bring the whole system down.
 fn install_log_bridge() {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const DUPLICATE_WINDOW: Duration = Duration::from_secs(60);
+    const MAX_TRACKED_MESSAGES: usize = 256;
+
+    struct Entry {
+        first: Instant,
+        suppressed: u64,
+    }
+
+    /// Returns `None` when this message should be dropped, or the number of
+    /// suppressed repeats since the previous emission.
+    fn allow(level: log::Level, target: &str, message: &str) -> Option<u64> {
+        static STATE: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
+        let now = Instant::now();
+        let key = format!("{level}|{target}|{message}");
+        let mut map = STATE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if map.len() > MAX_TRACKED_MESSAGES {
+            map.clear();
+        }
+        match map.get_mut(&key) {
+            Some(entry) if now.duration_since(entry.first) < DUPLICATE_WINDOW => {
+                entry.suppressed = entry.suppressed.saturating_add(1);
+                None
+            }
+            Some(entry) => {
+                let suppressed = entry.suppressed;
+                entry.first = now;
+                entry.suppressed = 0;
+                Some(suppressed)
+            }
+            None => {
+                map.insert(
+                    key,
+                    Entry {
+                        first: now,
+                        suppressed: 0,
+                    },
+                );
+                Some(0)
+            }
+        }
+    }
+
     struct Bridge;
     impl log::Log for Bridge {
         fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
             true
         }
         fn log(&self, record: &log::Record<'_>) {
+            let target = record.target();
+            let message = record.args().to_string();
+            let Some(suppressed) = allow(record.level(), target, &message) else {
+                return;
+            };
+            let suffix = if suppressed > 0 {
+                format!(" (repeated {suppressed} more times)")
+            } else {
+                String::new()
+            };
             match record.level() {
                 log::Level::Error => {
-                    tracing::error!("{}: {}", record.target(), record.args());
+                    tracing::error!("{target}: {message}{suffix}");
                 }
                 log::Level::Warn => {
-                    tracing::warn!("{}: {}", record.target(), record.args());
+                    tracing::warn!("{target}: {message}{suffix}");
                 }
                 log::Level::Info => {
-                    tracing::info!("{}: {}", record.target(), record.args());
+                    tracing::info!("{target}: {message}{suffix}");
                 }
                 log::Level::Debug => {
-                    tracing::debug!("{}: {}", record.target(), record.args());
+                    tracing::debug!("{target}: {message}{suffix}");
                 }
                 log::Level::Trace => {
-                    tracing::trace!("{}: {}", record.target(), record.args());
+                    tracing::trace!("{target}: {message}{suffix}");
                 }
             }
         }
         fn flush(&self) {}
     }
-    if log::set_boxed_logger(Box::new(Bridge)).is_ok() {
+    static BRIDGE: Bridge = Bridge;
+    if log::set_logger(&BRIDGE).is_ok() {
         log::set_max_level(log::LevelFilter::Trace);
     }
 }

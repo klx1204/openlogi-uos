@@ -136,7 +136,7 @@ fn report(event: &Event<'_>, pressed_anonymous: &mut bool) {
             warn!("{event}");
             evict_unidentified_overlay();
         }
-        Event::Occupied(_) => tracing::debug!("{event}"),
+        Event::Occupied(_) | Event::BackingOff(_) => tracing::debug!("{event}"),
         _ => info!("{event}"),
     }
 }
