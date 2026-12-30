@@ -38,3 +38,8 @@ KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"
 # two matchers cover the same two transports as the hidraw block above.
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", ATTRS{idVendor}=="046d", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", KERNELS=="*:046D:*", TAG+="uaccess"
+# Any pointer event node, regardless of transport or vendor. Bluetooth mice hang
+# off /devices/virtual/misc/uhid where ATTRS{idVendor} and the modalias KERNELS
+# match above can be absent on some distros (including UOS 20), and logind's
+# seat rules do not cover those nodes. Keyboards are deliberately excluded.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"

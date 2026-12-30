@@ -4,11 +4,17 @@
 # an explicit scale override so the native Mali Wayland window matches the
 # rest of the desktop.
 scale=""
+dpi=""
 if command -v xrdb >/dev/null 2>&1; then
     dpi=$(xrdb -query 2>/dev/null | awk '/^Xft\.dpi:/{print $2; exit}')
-    if [ -n "$dpi" ]; then
-        scale=$(awk -v dpi="$dpi" 'BEGIN { s = dpi / 96.0; if (s >= 1.0 && s <= 4.0) printf "%.4f", s }')
-    fi
+fi
+# The overlay is launched from the systemd user service, which may not inherit
+# DISPLAY even though the DDE session exports the scale this way.
+if [ -z "$dpi" ]; then
+    dpi="${QT_WAYLAND_FORCE_DPI:-}"
+fi
+if [ -n "$dpi" ]; then
+    scale=$(awk -v dpi="$dpi" 'BEGIN { s = dpi / 96.0; if (s >= 1.0 && s <= 4.0) printf "%.4f", s }')
 fi
 if [ -n "$scale" ]; then
     GPUI_WAYLAND_SCALE_FACTOR="$scale"
