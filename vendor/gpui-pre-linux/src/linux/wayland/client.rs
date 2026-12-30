@@ -1215,19 +1215,22 @@ impl WaylandConnection {
         client.register_source(
             handle.insert_source(WaylandSource::new(conn, event_queue), {
                 let mut client = pointer;
-                let dispatch_common = dispatch_common;
                 let dispatch_failed = Rc::clone(&dispatch_failed);
                 move |_, queue, _| {
                     if dispatch_failed.get() {
-                        return;
+                        return Ok(0);
                     }
-                    if let Err(error) = queue.dispatch_pending(&mut client) {
-                        dispatch_failed.set(true);
-                        log::error!(
-                            "Wayland connection failed: {error}; stopping the event loop"
-                        );
-                        if let Ok(common) = dispatch_common.try_borrow() {
-                            common.signal.stop();
+                    match queue.dispatch_pending(&mut client) {
+                        Ok(dispatched) => Ok(dispatched),
+                        Err(error) => {
+                            dispatch_failed.set(true);
+                            log::error!(
+                                "Wayland connection failed: {error}; stopping the event loop"
+                            );
+                            if let Ok(common) = dispatch_common.try_borrow() {
+                                common.signal.stop();
+                            }
+                            Ok(0)
                         }
                     }
                 }
