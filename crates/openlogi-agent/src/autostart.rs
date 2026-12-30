@@ -45,6 +45,64 @@ pub fn reconcile(enabled: bool) {
     serialized(|| reconcile_unlocked(enabled));
 }
 
+/// Reconcile once at agent startup without overriding a disable the user made
+/// outside the app (systemd `disable`, deleting the XDG autostart entry, or
+/// rejecting it in the desktop environment).
+///
+/// Linux is deliberately passive here: enabling and writing the autostart
+/// entry happen only on an explicit setting change through
+/// [`reconcile_on_reload`], never merely because the agent was launched.
+pub fn reconcile_at_startup(enabled: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let mut last = LAST_LAUNCH_AT_LOGIN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = Some(enabled);
+        drop(last);
+        serialized(|| linux::reconcile_at_startup(enabled));
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut last = LAST_LAUNCH_AT_LOGIN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = Some(enabled);
+        drop(last);
+        reconcile(enabled);
+    }
+}
+
+/// Reconcile after a config reload, but only act on Linux when the user
+/// actually changed `launch_at_login`. Any other config save reloads the same
+/// value and must not rewrite the user's autostart files or re-enable a unit
+/// they disabled.
+pub fn reconcile_on_reload(enabled: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let changed = {
+            let mut last = LAST_LAUNCH_AT_LOGIN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous = last.replace(enabled);
+            previous != Some(enabled)
+        };
+        if changed {
+            reconcile(enabled);
+        } else {
+            tracing::debug!(
+                enabled,
+                "launch_at_login unchanged — leaving Linux autostart alone"
+            );
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    reconcile(enabled);
+}
+
+/// Last `launch_at_login` value observed at startup or reload.
+static LAST_LAUNCH_AT_LOGIN: Mutex<Option<bool>> = Mutex::new(None);
+
 /// One reconcile at a time, process-wide.
 ///
 /// A poisoned lock is taken anyway: the arms propagate nothing, so a panic

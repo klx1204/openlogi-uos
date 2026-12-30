@@ -36,6 +36,22 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, info, warn};
 
+/// Startup reconcile: never enable the unit or create the XDG autostart entry.
+///
+/// Those writes are reserved for an explicit `launch_at_login` change; a
+/// launch must not undo a user's `systemctl --user disable` or a desktop
+/// environment's rejection of the autostart entry. Turning the setting off is
+/// safe to clean up at startup because it only removes files this app owns.
+pub(super) fn reconcile_at_startup(enabled: bool) {
+    if enabled {
+        debug!(
+            "leaving Linux autostart as the user left it at startup; only an explicit setting change writes it"
+        );
+        return;
+    }
+    reconcile(false);
+}
+
 /// Reconcile the agent's autostart state with `enabled`.
 ///
 /// Idempotent; failures are logged, not propagated — startup must not abort

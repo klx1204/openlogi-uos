@@ -66,7 +66,7 @@ pub(crate) async fn run(
 ) {
     // Reconcile the agent's launch-at-login autostart and clear the legacy GUI
     // LaunchAgent, before `config` moves into the orchestrator.
-    autostart::reconcile(config.app_settings.launch_at_login);
+    autostart::reconcile_at_startup(config.app_settings.launch_at_login);
 
     let Some(booted) = Booted::bootstrap(
         config,
